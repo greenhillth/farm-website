@@ -2,6 +2,12 @@
 	import { asset } from '$app/paths';
 	import { parseCsv } from '$lib/soil-tests/csv';
 	import { CSV_REQUIRED_HEADERS } from '$lib/soil-tests/schema';
+	import {
+		canImport,
+		previewImport,
+		type ImportPreview,
+		type PreviewIssue
+	} from '$lib/soil-tests/preview';
 	import { validateCsv, type CsvCheck } from '$lib/soil-tests/validate';
 	import type { ImportJob, OnDuplicate } from '../import-job.svelte';
 	import ImportSteps from './ImportSteps.svelte';
@@ -22,6 +28,10 @@
 	let step = $state<Step>('choose');
 	let file = $state.raw<File | null>(null);
 	let check = $state.raw<CsvCheck | null>(null);
+	// Excel files, and CSVs without our column names, are checked by the server instead.
+	let preview = $state.raw<ImportPreview | null>(null);
+	let previewError = $state<string | null>(null);
+	let checking = $state(false);
 	let onDuplicate = $state<OnDuplicate>('skip');
 
 	const done = $derived(step === 'importing' && job.stage === 'complete');
@@ -31,13 +41,34 @@
 	const primary =
 		'inline-flex min-h-11 items-center rounded-lg bg-accent px-5 text-sm font-semibold text-bg disabled:opacity-50';
 
+	const isCsv = (name: string) => name.toLowerCase().endsWith('.csv');
+
+	async function checkOnServer(chosen: File) {
+		checking = true;
+		step = 'check';
+		const result = await previewImport(chosen);
+		if (file !== chosen) return;
+		checking = false;
+		if (result.ok) preview = result.preview;
+		else previewError = result.message;
+	}
+
 	async function choose(event: Event & { currentTarget: HTMLInputElement }) {
 		const [chosen] = event.currentTarget.files ?? [];
 		event.currentTarget.value = '';
 		if (!chosen) return;
 		file = chosen;
+		check = null;
+		preview = null;
+		previewError = null;
+		// Never read a workbook as text; only a .csv is opened here, to see which columns it has.
+		if (!isCsv(chosen.name)) return void checkOnServer(chosen);
 		try {
-			check = validateCsv(parseCsv(await chosen.text()), { knownPaddockIds, existingSamples });
+			const parsed = parseCsv(await chosen.text());
+			if (!CSV_REQUIRED_HEADERS.every((name) => parsed.headers.includes(name))) {
+				return void checkOnServer(chosen);
+			}
+			check = validateCsv(parsed, { knownPaddockIds, existingSamples });
 		} catch {
 			check = {
 				rowCount: 0,
@@ -62,6 +93,17 @@
 		void job.start(file, onDuplicate);
 	}
 
+	function continueFromPreview() {
+		if (preview && canImport(preview)) startImport();
+	}
+
+	const issueText = (issue: PreviewIssue) =>
+		issue.row === null || issue.message.startsWith(`Row ${issue.row}`)
+			? issue.message
+			: `Row ${issue.row}: ${issue.message}`;
+	const PREVIEW_METRICS = ['P', 'K', 'ph_water', 'OM', 'CEC'];
+	const fmt = (value: number | undefined) => (value === undefined ? '' : String(value));
+
 	function continueFromCheck() {
 		if (!check || check.errors.length > 0) return;
 		if (check.duplicateSampleIds.length > 0) step = 'duplicates';
@@ -77,6 +119,9 @@
 		job.reset();
 		file = null;
 		check = null;
+		preview = null;
+		previewError = null;
+		checking = false;
 		onDuplicate = 'skip';
 		step = 'choose';
 	}
@@ -88,19 +133,30 @@
 	{#if step === 'choose'}
 		<div class="space-y-3">
 			<p>
-				Choose the CSV file from the lab. Its first row needs these columns:
+				Choose our CSV template, or the expressSoil workbook (<code class="rounded bg-white/10 px-1"
+					>.xlsm</code
+				>) exactly as the lab sent it. The template's first row needs these columns:
 				{#each CSV_REQUIRED_HEADERS as name, index (name)}<code class="rounded bg-white/10 px-1"
 						>{name}</code
 					>{index < CSV_REQUIRED_HEADERS.length - 1 ? ', ' : ''}{/each}, and at least one result
-				column such as <code class="rounded bg-white/10 px-1">P</code> or
+				column such as <code class="rounded bg-white/10 px-1">P</code>,
+				<code class="rounded bg-white/10 px-1">OM</code> or
 				<code class="rounded bg-white/10 px-1">ph_water</code>.
 			</p>
-			<p class="text-sm text-muted">Dates can be YYYY-MM-DD or the date numbers Excel uses.</p>
+			<p class="text-sm text-muted">
+				In the template, dates can be YYYY-MM-DD or the date numbers Excel uses. Workbooks are
+				checked on the server, and nothing is saved until you import.
+			</p>
 			<label
 				class="flex min-h-24 cursor-pointer items-center justify-center rounded-xl border-2 border-dashed border-border text-base font-semibold focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent hover:border-accent"
 			>
-				<input type="file" accept=".csv,text/csv" class="sr-only" onchange={choose} />
-				Choose CSV file
+				<input
+					type="file"
+					accept=".csv,.xlsx,.xlsm,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12"
+					class="sr-only"
+					onchange={choose}
+				/>
+				Choose file
 			</label>
 			<a
 				href={asset('/samples/soil-tests.csv')}
@@ -109,6 +165,129 @@
 			>
 				Download a sample CSV
 			</a>
+		</div>
+	{:else if step === 'check' && !check}
+		<p><span class="font-semibold">{file?.name}</span></p>
+		{#if checking}
+			<p role="status" class="text-muted">Checking the file…</p>
+		{:else if previewError}
+			<div role="alert" class="rounded-lg border border-danger/50 bg-danger/10 p-4">
+				<p class="font-semibold">Couldn’t use this file</p>
+				<p class="text-sm">{previewError}</p>
+			</div>
+		{:else if preview}
+			{@const problems = preview.errors}
+			<p>
+				Recognised as <span class="font-semibold">{preview.formatLabel}</span>:
+				{preview.totalRows} row{preview.totalRows === 1 ? '' : 's'}, {preview.importableRows} can be imported.
+			</p>
+
+			{#if preview.rows.length > 0}
+				<div class="overflow-x-auto rounded-lg border border-border">
+					<table class="text-sm">
+						<caption class="sr-only">
+							The first {preview.rows.length} row{preview.rows.length === 1 ? '' : 's'} found in the file
+						</caption>
+						<thead class="bg-white/5 text-left text-muted">
+							<tr>
+								<th class="px-3 py-2">Row</th>
+								<th class="px-3 py-2">Paddock</th>
+								<th class="px-3 py-2">Sample</th>
+								<th class="px-3 py-2">Date</th>
+								{#each PREVIEW_METRICS as key (key)}
+									<th class="px-3 py-2">{key}</th>
+								{/each}
+							</tr>
+						</thead>
+						<tbody>
+							{#each preview.rows.slice(0, 10) as item (item.row)}
+								<tr class="border-t border-border/60" class:text-danger={item.error}>
+									<td class="px-3 py-2">{item.row}</td>
+									<td class="px-3 py-2 whitespace-nowrap"
+										>{item.paddockName ?? item.fieldID ?? ''}</td
+									>
+									<td class="px-3 py-2 whitespace-nowrap">
+										{item.id_sample ?? ''}{item.name_sample ? ` (${item.name_sample})` : ''}
+									</td>
+									<td class="px-3 py-2 whitespace-nowrap">{item.sample_date ?? ''}</td>
+									{#each PREVIEW_METRICS as key (key)}
+										<td class="px-3 py-2">{fmt(item.metrics[key])}</td>
+									{/each}
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				{#if preview.totalRows > 10}
+					<p class="text-sm text-muted">Showing the first 10 rows.</p>
+				{/if}
+			{/if}
+
+			{#if problems.length > 0}
+				<section
+					aria-labelledby="preview-errors"
+					class="rounded-lg border border-danger/50 bg-danger/10 p-4"
+				>
+					<h3 id="preview-errors" class="font-semibold">
+						{problems.length} problem{problems.length === 1 ? '' : 's'} to fix before importing
+					</h3>
+					<ul class="mt-2 list-disc space-y-1 pl-5 text-sm">
+						{#each problems.slice(0, MAX_LISTED) as issue, index (index)}
+							<li>{issueText(issue)}</li>
+						{/each}
+					</ul>
+					{#if problems.length > MAX_LISTED}
+						<p class="mt-2 text-sm">And {problems.length - MAX_LISTED} more.</p>
+					{/if}
+				</section>
+			{:else if preview.importableRows === 0}
+				<p class="font-semibold text-danger">There are no test results to import in this file.</p>
+			{:else}
+				<p class="font-semibold text-accent">No problems found.</p>
+			{/if}
+
+			{#if preview.warnings.length > 0}
+				<section
+					aria-labelledby="preview-warnings"
+					class="rounded-lg border border-warn/50 bg-warn/10 p-4"
+				>
+					<h3 id="preview-warnings" class="font-semibold">Worth knowing</h3>
+					<ul class="mt-2 list-disc space-y-1 pl-5 text-sm">
+						{#each preview.warnings.slice(0, MAX_LISTED) as issue, index (index)}
+							<li>{issueText(issue)}</li>
+						{/each}
+					</ul>
+					{#if preview.warnings.length > MAX_LISTED}
+						<p class="mt-2 text-sm">And {preview.warnings.length - MAX_LISTED} more.</p>
+					{/if}
+				</section>
+			{/if}
+
+			{#if preview.extraColumns.length > 0 || preview.ignoredColumns.length > 0}
+				<details class="text-sm text-muted">
+					<summary class="min-h-11 cursor-pointer py-2">Other columns in the file</summary>
+					{#if preview.extraColumns.length > 0}
+						<p>Kept as extra values: {preview.extraColumns.join(', ')}.</p>
+					{/if}
+					{#if preview.ignoredColumns.length > 0}
+						<p>Not imported: {preview.ignoredColumns.join(', ')}.</p>
+					{/if}
+				</details>
+			{/if}
+		{/if}
+
+		<div class="flex flex-wrap justify-end gap-2">
+			<button type="button" class={button} onclick={chooseAnother}>Choose another file</button>
+			{#if !previewError}
+				<button
+					type="button"
+					class={primary}
+					disabled={checking || !preview || !canImport(preview)}
+					onclick={continueFromPreview}
+				>
+					Import tests
+				</button>
+			{/if}
 		</div>
 	{:else if step === 'check' && check}
 		<p>

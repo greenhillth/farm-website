@@ -121,7 +121,7 @@ describe('soil tests page on a desktop', () => {
 
 		await page.getByRole('button', { name: 'Import tests' }).click();
 		await page
-			.getByLabelText('Choose CSV file')
+			.getByLabelText('Choose file')
 			.upload(
 				new File(
 					['id_sample,fieldID,sample_date,name_sample,P\n5000,42,2024-05-01,New,50'],
