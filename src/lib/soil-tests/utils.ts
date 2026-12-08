@@ -116,7 +116,8 @@ export async function fetchSoilTests(): Promise<FetchSoilTestsResult> {
 				Mg: toNumber(row.Mg ?? row.MG),
 				S: toNumber(row.S ?? row.s),
 				Na: toNumber(row.Na ?? row.NA ?? row.sodium),
-				ph_water: toNumber(row.ph_water ?? row.pH ?? row.PH)
+				ph_water: toNumber(row.ph_water ?? row.pH ?? row.PH),
+				OM: toNumber(row.OM)
 			};
 
 			const sampleId = toInteger(row.id_sample);
@@ -134,7 +135,7 @@ export async function fetchSoilTests(): Promise<FetchSoilTestsResult> {
 				sampleDate,
 				client: row.client ?? null,
 				metrics,
-				organicMatter: pickMetricValue(row, 'OM') ?? undefined
+				organicMatter: metrics.OM ?? pickMetricValue(row, 'OM') ?? undefined
 			} satisfies SoilTest;
 		})
 		.sort((a: SoilTest, b: SoilTest) => {
