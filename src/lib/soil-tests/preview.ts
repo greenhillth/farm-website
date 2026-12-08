@@ -40,14 +40,16 @@ const list = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value :
 /** Sends the file to the backend, which recognises its format and checks it without saving anything. */
 export async function previewImport(
 	file: File,
+	signal?: AbortSignal,
 	fetchFn: typeof fetch = (...args) => fetch(...args)
 ): Promise<PreviewResult> {
 	const body = new FormData();
 	body.append('file', file);
 	let response: Response;
 	try {
-		response = await fetchFn(CONFIG.backend.upload.test.preview, { method: 'POST', body });
+		response = await fetchFn(CONFIG.backend.upload.test.preview, { method: 'POST', body, signal });
 	} catch {
+		if (signal?.aborted) return { ok: false, message: '' };
 		return { ok: false, message: 'Couldn’t reach the server to check this file. Try again.' };
 	}
 
@@ -61,10 +63,14 @@ export async function previewImport(
 
 	if (!response.ok) {
 		const detail = data?.detail ?? data?.message;
-		return {
-			ok: false,
-			message: typeof detail === 'string' && detail.trim() ? detail : FALLBACK
-		};
+		if (typeof detail === 'string' && detail.trim()) return { ok: false, message: detail };
+		if (response.status === 413) {
+			return { ok: false, message: 'This file is too large (the limit is 10 MB).' };
+		}
+		if ([502, 503, 504].includes(response.status)) {
+			return { ok: false, message: 'The server is unavailable. Try again shortly.' };
+		}
+		return { ok: false, message: FALLBACK };
 	}
 	if (!data || typeof data.formatLabel !== 'string') return { ok: false, message: FALLBACK };
 
@@ -78,7 +84,12 @@ export async function previewImport(
 			columns: list(preview.columns),
 			extraColumns: list(preview.extraColumns),
 			ignoredColumns: list(preview.ignoredColumns),
-			rows: list(preview.rows),
+			rows: list(preview.rows).map((row) => ({
+				...row,
+				metrics: row.metrics ?? {},
+				extra: row.extra ?? {},
+				error: row.error ?? null
+			})),
 			errors: list(preview.errors),
 			warnings: list(preview.warnings)
 		}

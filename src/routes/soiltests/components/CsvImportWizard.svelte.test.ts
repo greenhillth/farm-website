@@ -141,6 +141,48 @@ describe('CsvImportWizard.svelte', () => {
 			expect((body.get('file') as File).name).toBe('lab.xlsm');
 		});
 
+		it('asks about duplicates from the preview rows and sends onDuplicate=replace', async () => {
+			vi.stubGlobal(
+				'fetch',
+				vi.fn<typeof fetch>(async () =>
+					Response.json(
+						previewBody({
+							rows: [
+								{
+									row: 2,
+									fieldID: '42',
+									paddockName: 'Pivot West',
+									id_sample: '1001',
+									name_sample: 'A',
+									sample_date: '2026-03-12',
+									metrics: { P: 1 },
+									extra: {},
+									error: null
+								}
+							]
+						})
+					)
+				)
+			);
+			const importFetch = vi.fn(async (input: RequestInfo | URL) =>
+				String(input).startsWith('/api/soil-tests/import?')
+					? Response.json({ jobId: 'j1', stage: 'queued' }, { status: 202 })
+					: Response.json({ jobId: 'j1', stage: 'complete', inserted: 1, skipped: 0 })
+			);
+			setup(importFetch);
+
+			await page.getByLabelText('Choose file').upload(workbook());
+			await page.getByRole('button', { name: 'Import tests' }).click();
+
+			await expect.element(page.getByText('1 sample is already in the system')).toBeVisible();
+			await page.getByRole('radio', { name: /Replace them/ }).click();
+			await page.getByRole('button', { name: 'Import tests' }).click();
+			await expect.element(page.getByText('Imported 1 test')).toBeVisible();
+			expect(String(importFetch.mock.calls[0][0])).toBe(
+				'/api/soil-tests/import?onDuplicate=replace'
+			);
+		});
+
 		it('blocks Import while the server reports errors', async () => {
 			vi.stubGlobal(
 				'fetch',

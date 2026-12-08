@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { asset } from '$app/paths';
+	import { onDestroy } from 'svelte';
 	import { parseCsv } from '$lib/soil-tests/csv';
 	import { CSV_REQUIRED_HEADERS } from '$lib/soil-tests/schema';
 	import {
@@ -8,7 +9,7 @@
 		type ImportPreview,
 		type PreviewIssue
 	} from '$lib/soil-tests/preview';
-	import { validateCsv, type CsvCheck } from '$lib/soil-tests/validate';
+	import { sampleKey, validateCsv, type CsvCheck } from '$lib/soil-tests/validate';
 	import type { ImportJob, OnDuplicate } from '../import-job.svelte';
 	import ImportSteps from './ImportSteps.svelte';
 
@@ -43,15 +44,36 @@
 
 	const isCsv = (name: string) => name.toLowerCase().endsWith('.csv');
 
+	let controller: AbortController | null = null;
+	const cancelPreview = () => {
+		controller?.abort();
+		controller = null;
+	};
+	onDestroy(cancelPreview);
+
 	async function checkOnServer(chosen: File) {
 		checking = true;
 		step = 'check';
-		const result = await previewImport(chosen);
-		if (file !== chosen) return;
+		cancelPreview();
+		const mine = new AbortController();
+		controller = mine;
+		const result = await previewImport(chosen, mine.signal);
+		if (file !== chosen || mine.signal.aborted) return;
 		checking = false;
 		if (result.ok) preview = result.preview;
 		else previewError = result.message;
 	}
+
+	// Only the rows the server sent back can be compared with what's already saved.
+	const previewDuplicates = $derived(
+		new Set(
+			(preview?.rows ?? [])
+				.filter((row) => row.fieldID && row.id_sample)
+				.map((row) => sampleKey(row.fieldID ?? '', row.id_sample ?? ''))
+				.filter((key) => existingSamples.has(key))
+		).size
+	);
+	const duplicateCount = $derived(check ? check.duplicateSampleIds.length : previewDuplicates);
 
 	async function choose(event: Event & { currentTarget: HTMLInputElement }) {
 		const [chosen] = event.currentTarget.files ?? [];
@@ -65,11 +87,13 @@
 		if (!isCsv(chosen.name)) return void checkOnServer(chosen);
 		try {
 			const parsed = parseCsv(await chosen.text());
+			if (file !== chosen) return;
 			if (!CSV_REQUIRED_HEADERS.every((name) => parsed.headers.includes(name))) {
 				return void checkOnServer(chosen);
 			}
 			check = validateCsv(parsed, { knownPaddockIds, existingSamples });
 		} catch {
+			if (file !== chosen) return;
 			check = {
 				rowCount: 0,
 				preview: { headers: [], rows: [] },
@@ -94,11 +118,13 @@
 	}
 
 	function continueFromPreview() {
-		if (preview && canImport(preview)) startImport();
+		if (!preview || !canImport(preview)) return;
+		if (previewDuplicates > 0) step = 'duplicates';
+		else startImport();
 	}
 
 	const issueText = (issue: PreviewIssue) =>
-		issue.row === null || issue.message.startsWith(`Row ${issue.row}`)
+		issue.row === null || new RegExp(`^Row ${issue.row}\\b`).test(issue.message)
 			? issue.message
 			: `Row ${issue.row}: ${issue.message}`;
 	const PREVIEW_METRICS = ['P', 'K', 'ph_water', 'OM', 'CEC'];
@@ -116,6 +142,7 @@
 	}
 
 	function chooseAnother() {
+		cancelPreview();
 		job.reset();
 		file = null;
 		check = null;
@@ -183,7 +210,13 @@
 			</p>
 
 			{#if preview.rows.length > 0}
-				<div class="overflow-x-auto rounded-lg border border-border">
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					class="overflow-x-auto rounded-lg border border-border"
+					role="region"
+					tabindex="0"
+					aria-label="Rows found in the file"
+				>
 					<table class="text-sm">
 						<caption class="sr-only">
 							The first {preview.rows.length} row{preview.rows.length === 1 ? '' : 's'} found in the file
@@ -211,13 +244,18 @@
 									</td>
 									<td class="px-3 py-2 whitespace-nowrap">{item.sample_date ?? ''}</td>
 									{#each PREVIEW_METRICS as key (key)}
-										<td class="px-3 py-2">{fmt(item.metrics[key])}</td>
+										<td class="px-3 py-2">{fmt(item.metrics?.[key])}</td>
 									{/each}
 								</tr>
 							{/each}
 						</tbody>
 					</table>
 				</div>
+				{#if preview.totalRows > preview.rows.length}
+					<p class="text-sm text-muted">
+						Already-saved samples were checked only for the first {preview.rows.length} rows.
+					</p>
+				{/if}
 				{#if preview.totalRows > 10}
 					<p class="text-sm text-muted">Showing the first 10 rows.</p>
 				{/if}
@@ -366,8 +404,8 @@
 				Continue
 			</button>
 		</div>
-	{:else if step === 'duplicates' && check}
-		{@const count = check.duplicateSampleIds.length}
+	{:else if step === 'duplicates'}
+		{@const count = duplicateCount}
 		<fieldset class="space-y-2">
 			<legend class="mb-2 font-semibold">
 				{count} sample{count === 1 ? ' is' : 's are'} already in the system
