@@ -4,7 +4,7 @@ export type SoilTestRecord = Record<string, unknown>;
 
 const METRIC_VALUE_KEYS: Record<MetricId, string[]> = {
 	none: [],
-	OM: ['OM', 'om', 'OrganicMatter', 'organic_matter', 'total_C', 'Total_C'],
+	OM: ['OM', 'om', 'OrganicMatter', 'organic_matter'],
 	P: ['P', 'p', 'Phosphorus'],
 	K: ['K', 'k', 'Potassium'],
 	M: ['Mg', 'mg', 'Magnesium', 'magnesium'],

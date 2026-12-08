@@ -17,6 +17,7 @@ const CONFIG = {
 			test: {
 				manual: `${apiBase}/soil-tests/manual`,
 				import: `${apiBase}/soil-tests/import`,
+				preview: `${apiBase}/soil-tests/import/preview`,
 				status: (jobId: string) => `${apiBase}/soil-tests/import/${jobId}/status`,
 				cancel: (jobId: string) => `${apiBase}/soil-tests/import/${jobId}`
 			}

@@ -78,6 +78,23 @@ describe('fetchSoilTests', () => {
 		]);
 	});
 
+	it('maps OM and leaves organic matter empty when only total carbon is present', async () => {
+		stubBackend(
+			[
+				{ id: 1, fieldID: 101, id_sample: 7, sample_date: '2024-01-10', OM: 4.9, CEC: 12 },
+				{ id: 2, fieldID: 101, id_sample: 8, sample_date: '2024-01-09', total_C: 2.9 }
+			],
+			farm
+		);
+
+		const { tests } = await fetchSoilTests();
+
+		expect(tests[0].metrics.OM).toBe(4.9);
+		expect(tests[0].organicMatter).toBe(4.9);
+		expect(tests[1].metrics.OM).toBeUndefined();
+		expect(tests[1].organicMatter).toBeUndefined();
+	});
+
 	it('rejects a row without an integer field ID', async () => {
 		stubBackend([{ id: 1, fieldID: 'abc', id_sample: 1 }], farm);
 		await expect(fetchSoilTests()).rejects.toThrow('valid integer field ID');

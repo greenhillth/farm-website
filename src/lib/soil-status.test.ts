@@ -7,6 +7,17 @@ import { STATUS_LABELS, extractFieldId, metricStatus, pickMetricValue } from './
 const pH = CONFIG.soilMetrics.find((m) => m.id === 'pH') as MetricOption; // optimal 6–7
 const none = CONFIG.soilMetrics.find((m) => m.id === 'none') as MetricOption;
 
+describe('pickMetricValue for organic matter', () => {
+	it('reads the OM column', () => {
+		expect(pickMetricValue({ OM: 4.9 }, 'OM')).toBe(4.9);
+	});
+
+	it('does not treat total carbon as organic matter', () => {
+		expect(pickMetricValue({ total_C: 2.9, Total_C: 2.9 }, 'OM')).toBeNull();
+		expect(pickMetricValue({ OM: null, total_C: 2.9 }, 'OM')).toBeNull();
+	});
+});
+
 describe('metricStatus', () => {
 	it.each([
 		[5.9, 'low'],

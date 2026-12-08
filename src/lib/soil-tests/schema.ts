@@ -5,7 +5,8 @@ export const metricColumns = [
 	{ key: 'Mg', label: 'Mg' },
 	{ key: 'S', label: 'S' },
 	{ key: 'Na', label: 'Na' },
-	{ key: 'ph_water', label: 'pH (H2O)' }
+	{ key: 'ph_water', label: 'pH (H2O)' },
+	{ key: 'OM', label: 'OM %' }
 ] as const;
 
 export type MetricKey = (typeof metricColumns)[number]['key'];
@@ -25,6 +26,7 @@ export const optionalColumns = [
 	{ key: 'buffer_pH', label: 'Buffer pH' },
 	{ key: 'total_C', label: 'Total C' },
 	{ key: 'total_N', label: 'Total N' },
+	{ key: 'CEC', label: 'CEC' },
 	{ key: 'soil_depth_from', label: 'Depth from' },
 	{ key: 'soil_depth_to', label: 'Depth to' }
 ] as const;
@@ -39,7 +41,7 @@ export type SoilTest = {
 	sampleDate?: string | null;
 	client?: string | null;
 	metrics: Partial<Record<MetricKey, number>>;
-	/** Organic matter from OM or total carbon columns, for the phone card. */
+	/** Organic matter (OM column), for the phone card. */
 	organicMatter?: number;
 };
 
@@ -62,6 +64,8 @@ export type RawSoilTestRow = Record<string, unknown> & {
 	ph_water?: number | string | null;
 	pH?: number | string | null;
 	PH?: number | string | null;
+	OM?: number | string | null;
+	CEC?: number | string | null;
 	id_sample?: number | string | null;
 	name_sample?: string | null;
 	sample_date?: string | number | null;
@@ -92,7 +96,8 @@ export const metricPlaceholders: Record<MetricKey, string> = {
 	Mg: 'e.g. 305',
 	S: 'e.g. 26.3',
 	Na: 'e.g. 98.5',
-	ph_water: 'e.g. 5.9'
+	ph_water: 'e.g. 5.9',
+	OM: 'e.g. 4.8'
 };
 
 export const CSV_REQUIRED_HEADERS = ['fieldID', 'id_sample', 'name_sample', 'sample_date'] as const;
