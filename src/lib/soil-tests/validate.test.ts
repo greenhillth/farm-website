@@ -105,6 +105,23 @@ describe('validateCsv', () => {
 		expect(messages(result.warnings)).toEqual(['These columns will be ignored: colour, notes.']);
 	});
 
+	it('knows the OM and CEC columns, so they are neither ignored nor skipped', () => {
+		const result = check(
+			['id_sample,fieldID,sample_date,name_sample,OM,CEC', '1001,42,2024-05-01,A,5.1,12.4'].join(
+				'\n'
+			)
+		);
+		expect(result.errors).toEqual([]);
+		expect(result.warnings).toEqual([]);
+	});
+
+	it('checks OM is a number', () => {
+		const result = check(
+			['id_sample,fieldID,sample_date,name_sample,OM', '1001,42,2024-05-01,A,lots'].join('\n')
+		);
+		expect(messages(result.errors)).toEqual(['Row 2: OM “lots” isn’t a number.']);
+	});
+
 	it('blocks the same sample twice in one file', () => {
 		const result = check(
 			[
